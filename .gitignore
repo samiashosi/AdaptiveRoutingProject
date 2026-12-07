@@ -1,0 +1,34 @@
+out/
+.git/
+*.vec
+*.sca
+*.elog
+*.vci
+*.anf
+*.o
+*.dll
+*.exe
+
+.venv/
+*.log
+Makefile.*
+
+# OMNeT++ generated simulation data
+*.vec
+*.sca
+*.elog
+*.vci
+*.anf
+
+# Python environment
+.venv/
+
+# Build files
+out/
+*.exe
+*.dll
+*.o
+
+# Logs and backups
+*.log
+Experiment_Results_backup_dec4/

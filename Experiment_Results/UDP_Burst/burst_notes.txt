@@ -1,0 +1,72 @@
+UDP Burst Test – Experiment Notes
+
+Configuration:
+- Network: AdaptiveNetwork
+- Simulation time: 100 seconds
+- Normal UDP traffic: H3 to H4
+- Normal UDP packet size: 1000 bytes
+- Normal UDP sending interval: 1 ms
+- Burst UDP packet size: 1000 bytes
+- Burst sending interval: 50 us
+- First burst duration: 20s to 30s
+- Second burst duration: 50s to 60s
+- TCP traffic from H1 to H2 remained active.
+
+Results:
+- Normal UDP packets sent: 88,000
+- First burst packets sent: 200,000
+- Second burst packets sent: 200,000
+- Total UDP packets sent: 488,000
+- UDP packets received at H4: 304,520
+- Total packet loss: 183,480
+- Maximum H3 outgoing queue length: 1,000 packets
+- Average H3 outgoing queue length: approximately 199.796 packets
+- Packets dropped due to H3 queue overflow: 183,480
+
+Analysis:
+During the UDP burst experiment, two high-rate UDP traffic bursts were introduced alongside normal UDP traffic. The increased traffic load caused the outgoing queue at H3 to build up and reach a maximum length of 1,000 packets. As a result, 183,480 packets were dropped due to queue overflow, while 304,520 packets successfully reached H4.
+
+The results show how excessive traffic can cause queue buildup and packet loss in a network. The observed packet drops occurred at H3's outgoing Ethernet queue. The queues at R3 and R5 did not show queue overflow drops.
+
+Conclusion:
+The UDP Burst Test successfully demonstrated the impact of high traffic load on network queueing and packet delivery. These results will be useful as a baseline for developing and evaluating the proposed congestion monitoring and predictive routing mechanism.
+
+Packet Drop Monitoring:
+
+H3.eth[0] queue:
+droppedPacketsQueueOverflow = 183,480 packets
+
+All other host and router interfaces:
+droppedPacketsQueueOverflow = 0 packets
+
+Observation:
+All queue overflow packet drops occurred at H3's
+outgoing Ethernet queue. No overflow drops occurred
+at the router interfaces.
+
+Link Throughput Monitoring:
+
+H3.eth[0].mac = 75.7007 Mbps
+R3.eth[1].mac = 75.6982 Mbps
+R5.eth[3].mac = 75.6908 Mbps
+H4.app[0] = 71.8113 Mbps
+
+The traffic follows the path:
+H3 -> R3 -> R5 -> H4
+
+Approximate average utilization of H3's
+100 Mbps outgoing link = 75.70%.
+
+
+Queueing Delay Monitoring:
+
+H3.eth[0] = 65.6098 ms
+H2.eth[0] = 22.129 us
+R3.eth[1] = 30.397 ns
+R5.eth[3] = 50.0385 ns
+R6.eth[0] = 211.352 us
+
+Observation:
+H3's outgoing queue experienced significantly
+higher queueing delay than the other interfaces.
+This indicates severe congestion at the source queue.

@@ -1,0 +1,13 @@
+Training target times: 0.5s to 39.9s
+Testing target times:  40.0s to 89.9s
+Train samples: 395
+Test samples: 500
+Congested test steps: 99
+
+Model               MAE     RMSE   Precision   Recall
+Last-value       0.0040   0.0448        0.99     0.99
+EWMA+trend       0.0040   0.0448        0.99     0.99
+Ridge            0.0104   0.0490        0.99     0.99
+
+Ridge coefficients:
+ridgeCoefficients = "0.820789 0.141865 0.023894 0.002927 -0.006053 0.004193"

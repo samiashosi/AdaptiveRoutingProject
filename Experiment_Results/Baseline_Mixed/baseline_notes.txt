@@ -1,0 +1,20 @@
+Experiment: Baseline Mixed Traffic
+
+Topology: 6 Routers, 4 Hosts
+Simulation Time: 100 seconds
+
+TCP:
+Source: H1
+Destination: H2
+
+UDP:
+Source: H3
+Destination: H4
+Message Length: 1000 Bytes
+Send Interval: 1 ms
+
+UDP Packets Sent: 88000
+UDP Packets Received: 88000
+
+TCP Requests Sent: 117
+TCP Requests Received: 117

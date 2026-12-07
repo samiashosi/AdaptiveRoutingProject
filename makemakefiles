@@ -1,0 +1,14 @@
+#
+# Usage:
+#    make -f makemakefiles
+# or, for Microsoft Visual C++:
+#    nmake -f makemakefiles MMOPT=-n
+#
+
+MAKEMAKE=opp_makemake $(MMOPT)
+
+INET_4_7_0_PROJ=../inet-4.7.0
+
+all:
+	$(MAKEMAKE) -f --deep -O out -KINET_4_7_0_PROJ=../inet-4.7.0 -DINET_IMPORT -I. -I$$\(INET_4_7_0_PROJ\)/src -L$$\(INET_4_7_0_PROJ\)/src -lINET$$\(D\) -d src -X.
+	cd src && $(MAKEMAKE) -f --deep -O out -KINET_4_7_0_PROJ=../../inet-4.7.0 -DINET_IMPORT -I. -I$$\(INET_4_7_0_PROJ\)/src -L$$\(INET_4_7_0_PROJ\)/src -lINET$$\(D\)

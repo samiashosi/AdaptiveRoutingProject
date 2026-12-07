@@ -1,0 +1,5 @@
+scheme,sent,received,lost,PDR_%,avg_latency_ms,p95_latency_ms,throughput_Mbps,R3->R5 queue max (pkts),R3->R5 queue time-avg (pkts),route_changes,burst1_onset_s,burst1_switch_s,burst1_detect_delay_s,burst1_reaction_s,burst1_adaptation_s,burst1_note,burst2_onset_s,burst2_switch_s,burst2_detect_delay_s,burst2_reaction_s,burst2_adaptation_s,burst2_note
+M3Static,62000.0,50566.0,11434.0,81.55806451612904,22.89575710477396,20.93936,4.349763440860214,1000.0,187.846218432,0.0,20.4,,0.3999999999999986,,10.25,recovered only after burst ended,50.4,,0.3999999999999986,,10.25,recovered only after burst ended
+M3Reactive,42.0,20.0,22.0,47.61904761904762,39.660695999999994,47.848816,0.0017204301075268817,14.0,0.004571283351915159,0.0,,,,,,no pre-spike data,,,,,,no pre-spike data
+M3Ewma,62000.0,62000.0,0.0,100.0,21.178134990967738,21.698240000000002,5.333333333333333,202.0,40.200033753599996,4.0,,20.3,,,0.0,stabilised during burst,,50.3,,,0.0,stabilised during burst
+M3Ridge,62000.0,62000.0,0.0,100.0,21.179750670967742,21.698240000000002,5.333333333333333,202.0,40.200033753599996,4.0,,20.3,,,0.0,stabilised during burst,,50.3,,,0.0,stabilised during burst
