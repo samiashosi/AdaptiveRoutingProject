@@ -1,4 +1,3 @@
-#include <chrono>
 #include "AdaptiveRoutingController.h"
 
 #include "inet/networklayer/ipv4/Ipv4RoutingTable.h"
@@ -202,170 +201,162 @@ void AdaptiveRoutingController::printSelectedPath(const std::vector<int>& path)
 }
 
 // ------------------------------------------------------------
-// INSTALL ROUTE AT R1 (unchanged from your working version)
+// INSTALL THE FULL SELECTED PATH.
+// Every router on the Dijkstra path (R1 ... R5) gets its route to H2
+// pointed at the NEXT router of that path, so packets really follow the
+// selected path (not only the first hop at R1).
+// Link table: for each directed hop, the outgoing interface on the sender
+// and the interface of the receiver that faces the sender (gateway address).
+// It follows the connection order in AdaptiveNetwork.ned.
 // ------------------------------------------------------------
-bool AdaptiveRoutingController::updateRoute(int nextHop)
+namespace {
+struct HopIf { int from, to; const char *outIf; const char *peerIf; };
+const HopIf hopTable[] = {
+    {1, 2, "eth1", "eth0"},   // R1.eth1 <-> R2.eth0
+    {1, 3, "eth2", "eth0"},   // R1.eth2 <-> R3.eth0
+    {2, 4, "eth1", "eth0"},   // R2.eth1 <-> R4.eth0
+    {2, 5, "eth2", "eth2"},   // R2.eth2 <-> R5.eth2 (cross-link)
+    {3, 5, "eth1", "eth0"},   // R3.eth1 <-> R5.eth0
+    {4, 6, "eth1", "eth0"},   // R4.eth1 <-> R6.eth0
+    {5, 6, "eth1", "eth1"},   // R5.eth1 <-> R6.eth1
+};
+}
+
+bool AdaptiveRoutingController::installPath(const std::vector<int>& path)
 {
-    cModule *r1 = getModuleByPath("R1");
+    if (path.size() < 2 || path.front() != 1 || path.back() != 6) {
+        EV << "ERROR: installPath needs a path from R1 to R6.\n";
+        return false;
+    }
+
     cModule *h2 = getModuleByPath("H2");
-
-    if (r1 == nullptr || h2 == nullptr) {
-        EV << "ERROR: R1 or H2 module not found.\n";
+    if (h2 == nullptr) {
+        EV << "ERROR: H2 module not found.\n";
         return false;
     }
-
-    cModule *nextRouter =
-        getModuleByPath(("R" + std::to_string(nextHop)).c_str());
-
-    if (nextRouter == nullptr) {
-        EV << "ERROR: Next-hop router not found.\n";
+    auto *h2InterfaceTable = check_and_cast<inet::InterfaceTable *>(h2->getSubmodule("interfaceTable"));
+    auto *h2Interface = h2InterfaceTable->findInterfaceByName("eth0");
+    if (h2Interface == nullptr || h2Interface->findProtocolData<inet::Ipv4InterfaceData>() == nullptr) {
+        EV << "ERROR: H2 IPv4 interface data not found.\n";
         return false;
     }
+    inet::Ipv4Address destination = h2Interface->findProtocolData<inet::Ipv4InterfaceData>()->getIPAddress();
 
-    auto *routingTable =
-        check_and_cast<inet::Ipv4RoutingTable *>(
-            r1->getSubmodule("ipv4")->getSubmodule("routingTable"));
+    // Pass 1: resolve everything first, so a failure never leaves a half-installed path.
+    struct Change {
+        int router;
+        int nextRouter;
+        const char *outName;
+        inet::Ipv4Route *route;
+        inet::NetworkInterface *outIf;
+        inet::Ipv4Address gateway;
+    };
+    std::vector<Change> changes;
 
-    auto *r1InterfaceTable =
-        check_and_cast<inet::InterfaceTable *>(
-            r1->getSubmodule("interfaceTable"));
+    for (size_t i = 0; i + 1 < path.size(); i++) {
+        int a = path[i], b = path[i + 1];
 
-    auto *nextInterfaceTable =
-        check_and_cast<inet::InterfaceTable *>(
-            nextRouter->getSubmodule("interfaceTable"));
+        const HopIf *hop = nullptr;
+        for (const auto& t : hopTable)
+            if (t.from == a && t.to == b) { hop = &t; break; }
+        if (hop == nullptr) {
+            EV << "ERROR: no link R" << a << " -> R" << b << " in hop table.\n";
+            return false;
+        }
 
-    auto *h2InterfaceTable =
-        check_and_cast<inet::InterfaceTable *>(
-            h2->getSubmodule("interfaceTable"));
+        cModule *ra = getModuleByPath(("R" + std::to_string(a)).c_str());
+        cModule *rb = getModuleByPath(("R" + std::to_string(b)).c_str());
+        if (ra == nullptr || rb == nullptr) {
+            EV << "ERROR: router module not found (R" << a << " or R" << b << ").\n";
+            return false;
+        }
 
-    // R1 eth1 connects to R2; R1 eth2 connects to R3.
-    const char *outgoingName =
-        (nextHop == 2) ? "eth1" :
-        (nextHop == 3) ? "eth2" : nullptr;
+        auto *rt = check_and_cast<inet::Ipv4RoutingTable *>(
+            ra->getSubmodule("ipv4")->getSubmodule("routingTable"));
+        auto *itA = check_and_cast<inet::InterfaceTable *>(ra->getSubmodule("interfaceTable"));
+        auto *itB = check_and_cast<inet::InterfaceTable *>(rb->getSubmodule("interfaceTable"));
 
-    if (outgoingName == nullptr) {
-        EV << "ERROR: Unsupported R1 next hop R"
-           << nextHop << ".\n";
-        return false;
+        auto *outIf = itA->findInterfaceByName(hop->outIf);
+        auto *peerIf = itB->findInterfaceByName(hop->peerIf);
+        if (outIf == nullptr || peerIf == nullptr) {
+            EV << "ERROR: interface not found for R" << a << " -> R" << b << ".\n";
+            return false;
+        }
+        auto *peerIpv4 = peerIf->findProtocolData<inet::Ipv4InterfaceData>();
+        if (peerIpv4 == nullptr) {
+            EV << "ERROR: IPv4 data missing on R" << b << "." << hop->peerIf << ".\n";
+            return false;
+        }
+
+        auto *route = rt->findBestMatchingRoute(destination);
+        if (route == nullptr) {
+            EV << "ERROR: no matching route to H2 in R" << a << ".\n";
+            return false;
+        }
+
+        changes.push_back({a, b, hop->outIf, route, outIf, peerIpv4->getIPAddress()});
     }
 
-    auto *outgoingInterface =
-        r1InterfaceTable->findInterfaceByName(outgoingName);
-
-    auto *neighborInterface =
-        nextInterfaceTable->findInterfaceByName("eth0");
-
-    auto *h2Interface =
-        h2InterfaceTable->findInterfaceByName("eth0");
-
-    if (outgoingInterface == nullptr ||
-        neighborInterface == nullptr ||
-        h2Interface == nullptr) {
-        EV << "ERROR: Required network interface not found.\n";
-        return false;
+    // Pass 2: apply.
+    EV << "\n========== PATH INSTALLED ==========\n";
+    for (auto& c : changes) {
+        if (c.route->getInterface() != c.outIf || c.route->getGateway() != c.gateway) {
+            c.route->setInterface(c.outIf);
+            c.route->setGateway(c.gateway);
+        }
+        EV << "R" << c.router << " -> R" << c.nextRouter << " via " << c.outName
+           << ", gateway " << c.gateway << " (dest H2 " << destination << ")\n";
     }
-
-    auto *neighborIpv4 =
-        neighborInterface->findProtocolData<inet::Ipv4InterfaceData>();
-
-    auto *h2Ipv4 =
-        h2Interface->findProtocolData<inet::Ipv4InterfaceData>();
-
-    if (neighborIpv4 == nullptr || h2Ipv4 == nullptr) {
-        EV << "ERROR: IPv4 interface data not found.\n";
-        return false;
-    }
-
-    inet::Ipv4Address gateway =
-        neighborIpv4->getIPAddress();
-
-    inet::Ipv4Address destination =
-        h2Ipv4->getIPAddress();
-
-    auto *route =
-        routingTable->findBestMatchingRoute(destination);
-
-    if (route == nullptr) {
-        EV << "ERROR: No matching route to H2 found in R1.\n";
-        return false;
-    }
-
-    route->setInterface(outgoingInterface);
-    route->setGateway(gateway);
-
-    EV << "\n========== ROUTE UPDATED ==========\n";
-    EV << "Destination H2: " << destination << "\n";
-    EV << "Selected next hop: R" << nextHop << "\n";
-    EV << "Outgoing interface: " << outgoingName << "\n";
-    EV << "Gateway address: " << gateway << "\n";
-    EV << "===================================\n";
-
+    EV << "====================================\n";
     return true;
 }
 
 // ------------------------------------------------------------
 // ONE EVALUATION STEP
 // ------------------------------------------------------------
-
 void AdaptiveRoutingController::evaluate()
 {
     measureQueues();
 
-    // Detect congestion across all monitored links
-    double maxMeasured = 0.0;
-
-    for (const auto& e : edges) {
-        maxMeasured = std::max(maxMeasured, e.congestion);
-    }
-
-    bool nowCongested = (maxMeasured >= congestionThreshold);
-
-    if (nowCongested != congestedNow) {
-        congestedNow = nowCongested;
-        onsetVec.record(congestedNow ? 1 : 0);
-
-        if (congestedNow && !firstOnsetSeen) {
-            firstOnsetSeen = true;
-            firstOnsetTime = simTime().dbl();
-        }
-
-        EV << "t=" << simTime()
-           << " network congestion "
-           << (congestedNow ? "ONSET" : "CLEARED")
-           << " (maximum measured occupancy: "
-           << maxMeasured << ")\n";
-    }
-
     std::vector<int> best = weightedDijkstra(1, 6);
-
     if (best.size() < 2) {
         EV << "No valid route from R1 to R6 found.\n";
         return;
     }
-
     int newHop = best[1];
 
-    // Install initial route
-    if (currentHop == -1) {
+    // First evaluation: install the initial path (not counted as a route change)
+    if (installedPath.empty()) {
         printSelectedPath(best);
-
-        if (updateRoute(newHop)) {
+        if (installPath(best)) {
+            installedPath = best;
             currentHop = newHop;
             hopVec.record(currentHop);
         }
         return;
     }
 
-    // Calculate current route cost
-    std::vector<int> rest = weightedDijkstra(currentHop, 6);
-    std::vector<int> curPath = {1};
-    curPath.insert(curPath.end(), rest.begin(), rest.end());
+    // Path currently in use = the full path last installed in the routers
+    const std::vector<int>& curPath = installedPath;
+    double currentCost = pathCost(curPath);
 
-    double currentCost = std::numeric_limits<double>::infinity();
+    // Congestion onset on the path in use (always MEASURED occupancy, whatever the mode)
+    double maxMeasured = 0.0;
+    for (size_t i = 0; i + 1 < curPath.size(); i++)
+        for (const auto& e : edges)
+            if (e.from == curPath[i] && e.to == curPath[i + 1])
+                maxMeasured = std::max(maxMeasured, e.congestion);
 
-    if (!rest.empty() &&
-        std::find(rest.begin(), rest.end(), 1) == rest.end()) {
-        currentCost = pathCost(curPath);
+    bool nowCongested = (maxMeasured >= congestionThreshold);
+    if (nowCongested != congestedNow) {
+        congestedNow = nowCongested;
+        onsetVec.record(congestedNow ? 1 : 0);
+        if (congestedNow && !firstOnsetSeen) {
+            firstOnsetSeen = true;
+            firstOnsetTime = simTime().dbl();
+        }
+        EV << "t=" << simTime() << " congestion " << (congestedNow ? "ONSET" : "CLEARED")
+           << " on current path (max occupancy " << maxMeasured << ")\n";
     }
 
     hopVec.record(currentHop);
@@ -375,7 +366,7 @@ void AdaptiveRoutingController::evaluate()
 
     double bestCost = pathCost(best);
 
-    if (newHop == currentHop) {
+    if (best == installedPath) {   // same full path, nothing to change
         betterCount = 0;
         return;
     }
@@ -385,23 +376,18 @@ void AdaptiveRoutingController::evaluate()
     else
         betterCount = 0;
 
-    EV << "t=" << simTime()
-       << " current cost " << currentCost
-       << ", best cost " << bestCost
-       << ", better for " << betterCount
-       << "/" << holdIntervals << " intervals\n";
+    EV << "t=" << simTime() << " current cost " << currentCost << ", best cost " << bestCost
+       << ", better for " << betterCount << "/" << holdIntervals << " intervals\n";
 
     if (betterCount >= holdIntervals) {
         betterCount = 0;
         printSelectedPath(best);
-
-        if (updateRoute(newHop)) {
+        if (installPath(best)) {
+            installedPath = best;
             currentHop = newHop;
             numRouteChanges++;
-
             switchVec.record(currentHop);
             hopVec.record(currentHop);
-
             if (!firstSwitchSeen) {
                 firstSwitchSeen = true;
                 firstSwitchTime = simTime().dbl();
@@ -409,7 +395,6 @@ void AdaptiveRoutingController::evaluate()
         }
     }
 }
-
 
 // ------------------------------------------------------------
 // INITIALIZATION / EVENTS / FINISH
@@ -441,6 +426,7 @@ void AdaptiveRoutingController::initialize()
         throw cRuntimeError("routingMode=ridge needs ridgeCoefficients = \"w0 ... w(k-1) bias\"");
 
     currentHop = -1;
+    installedPath.clear();
     betterCount = 0;
     congestedNow = false;
 
@@ -460,38 +446,15 @@ void AdaptiveRoutingController::handleMessage(cMessage *msg)
 {
     if (msg != tick)
         return;
-
-    auto start = std::chrono::steady_clock::now();
-
     evaluate();
-
-    auto end = std::chrono::steady_clock::now();
-
-    double elapsed = std::chrono::duration<double>(end - start).count();
-
-    totalEvalCpuSeconds += elapsed;
-    evaluationCount++;
-
-    if (elapsed > maxEvalCpuSeconds)
-        maxEvalCpuSeconds = elapsed;
-
     scheduleAt(simTime() + updateInterval, tick);
 }
 
 void AdaptiveRoutingController::finish()
 {
     recordScalar("numRouteChanges", numRouteChanges);
-
-    recordScalar("evaluationCount", evaluationCount);
-    recordScalar("totalEvalCpuTime_s", totalEvalCpuSeconds);
-    recordScalar("averageEvalCpuTime_ms",
-        evaluationCount > 0
-        ? (totalEvalCpuSeconds / evaluationCount) * 1000.0
-        : 0);
-    recordScalar("maxEvalCpuTime_ms", maxEvalCpuSeconds * 1000.0);
     recordScalar("firstCongestionOnsetTime", firstOnsetSeen ? firstOnsetTime : -1);
     recordScalar("firstAdaptiveSwitchTime", firstSwitchSeen ? firstSwitchTime : -1);
-
     if (firstOnsetSeen && firstSwitchSeen)
         recordScalar("firstReactionTime", firstSwitchTime - firstOnsetTime);
 }

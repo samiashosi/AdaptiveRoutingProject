@@ -42,14 +42,13 @@ class AdaptiveRoutingController : public cSimpleModule
     std::vector<double> ridgeW;   // last element = bias
 
     int currentHop = -1;          // R1 next hop currently installed (2 or 3)
+    std::vector<int> installedPath;   // full R1..R6 path currently installed in the routers
     int betterCount = 0;
     bool congestedNow = false;
     bool firstOnsetSeen = false, firstSwitchSeen = false;
     double firstOnsetTime = -1, firstSwitchTime = -1;
     long numRouteChanges = 0;
-    double totalEvalCpuSeconds = 0;
-    double maxEvalCpuSeconds = 0;
-    long evaluationCount = 0;
+
     cMessage *tick = nullptr;
     cOutVector hopVec, switchVec, onsetVec;
 
@@ -60,7 +59,7 @@ class AdaptiveRoutingController : public cSimpleModule
     double pathCost(const std::vector<int>& path) const;
     std::vector<int> weightedDijkstra(int source, int destination);
     void printSelectedPath(const std::vector<int>& path);
-    bool updateRoute(int nextHop);
+    bool installPath(const std::vector<int>& path);
     void evaluate();
 
   public:
