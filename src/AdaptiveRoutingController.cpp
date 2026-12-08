@@ -100,18 +100,20 @@ void AdaptiveRoutingController::measureQueues()
         }
         double ewmaPred = e.ewma + predictionHorizon * (e.ewma - e.prevEwma);
 
-        e.history.push_front(x);
+        // Ridge training uses [t-1, t-2, ..., t-K] to predict t.
+        // Therefore infer from the stored PREVIOUS observations before
+        // inserting the current measurement x into the history.
         size_t k = ridgeW.empty() ? 1 : ridgeW.size() - 1;
-        while (e.history.size() > k) e.history.pop_back();
-
-        double ridgePred = x;
-        if (mode == RIDGE) {
-            ridgePred = ridgeW.back();
-            for (size_t i = 0; i < k; i++) {
-                double v = (i < e.history.size()) ? e.history[i] : e.history.back();
-                ridgePred += ridgeW[i] * v;
-            }
+        double ridgePred = x;  // warm-up fallback until K prior samples exist
+        if (mode == RIDGE && e.history.size() >= k) {
+            ridgePred = ridgeW.back();  // bias
+            for (size_t i = 0; i < k; i++)
+                ridgePred += ridgeW[i] * e.history[i];
         }
+
+        // Store the current observation for the next prediction step.
+        e.history.push_front(x);
+        while (e.history.size() > k) e.history.pop_back();
 
         double p = (mode == EWMA) ? ewmaPred : (mode == RIDGE) ? ridgePred : x;
         e.predicted = std::min(1.0, std::max(0.0, p));
